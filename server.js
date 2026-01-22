@@ -6,8 +6,40 @@ require('dotenv').config();
 const app = express();
 
 // CORS настройки для продакшена
+const allowedOrigins = [
+  'http://localhost:5173',
+  'http://localhost:3000',
+  process.env.FRONTEND_URL
+].filter(Boolean); // Убираем undefined значения
+
+// Добавляем поддержку Cloudflare Pages доменов
+if (process.env.FRONTEND_URL && process.env.FRONTEND_URL.includes('pages.dev')) {
+  // Разрешаем все Cloudflare Pages домены
+  allowedOrigins.push(/^https:\/\/.*\.pages\.dev$/);
+}
+
 const corsOptions = {
-  origin: process.env.FRONTEND_URL || 'http://localhost:5173',
+  origin: (origin, callback) => {
+    // Разрешаем запросы без origin (например, Postman, мобильные приложения)
+    if (!origin) return callback(null, true);
+    
+    // Проверяем, есть ли origin в списке разрешенных
+    const isAllowed = allowedOrigins.some(allowedOrigin => {
+      if (typeof allowedOrigin === 'string') {
+        return origin === allowedOrigin;
+      }
+      if (allowedOrigin instanceof RegExp) {
+        return allowedOrigin.test(origin);
+      }
+      return false;
+    });
+    
+    if (isAllowed || allowedOrigins.length === 0) {
+      callback(null, true);
+    } else {
+      callback(new Error('Not allowed by CORS'));
+    }
+  },
   credentials: true,
   optionsSuccessStatus: 200
 };
