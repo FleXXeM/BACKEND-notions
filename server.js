@@ -9,14 +9,12 @@ const app = express();
 const allowedOrigins = [
   'http://localhost:5173',
   'http://localhost:3000',
+  'https://notes-frontend-7f8.pages.dev', // Cloudflare Pages
   process.env.FRONTEND_URL
 ].filter(Boolean); // Убираем undefined значения
 
 // Добавляем поддержку Cloudflare Pages доменов
-if (process.env.FRONTEND_URL && process.env.FRONTEND_URL.includes('pages.dev')) {
-  // Разрешаем все Cloudflare Pages домены
-  allowedOrigins.push(/^https:\/\/.*\.pages\.dev$/);
-}
+allowedOrigins.push(/^https:\/\/.*\.pages\.dev$/);
 
 const corsOptions = {
   origin: (origin, callback) => {
