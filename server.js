@@ -16,6 +16,9 @@ const allowedOrigins = [
 // Добавляем поддержку Cloudflare Pages доменов
 allowedOrigins.push(/^https:\/\/.*\.pages\.dev$/);
 
+// Добавляем поддержку Railway доменов
+allowedOrigins.push(/^https:\/\/.*\.up\.railway\.app$/);
+
 const corsOptions = {
   origin: (origin, callback) => {
     // Разрешаем запросы без origin (например, Postman, мобильные приложения)
