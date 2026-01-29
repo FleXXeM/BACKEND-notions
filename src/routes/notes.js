@@ -6,7 +6,7 @@ const authenticateToken = require('../middleware/auth');
 // Применяем middleware ко всем маршрутам
 router.use(authenticateToken);
 
-// GET (включая заметки из проектов, где пользователь является участником)
+// GET (включая заметки из проектов и папок, где пользователь является участником)
 router.get('/', (req, res) => {
   const userId = req.user.userId;
   db.all(
@@ -14,9 +14,13 @@ router.get('/', (req, res) => {
      FROM notes n 
      LEFT JOIN projects p ON n.projectId = p.id 
      LEFT JOIN project_members pm ON n.projectId = pm.projectId 
-     WHERE n.userId = ? OR (n.projectId IS NOT NULL AND (p.userId = ? OR pm.userId = ?))
+     LEFT JOIN folders f ON n.folderId = f.id 
+     LEFT JOIN folder_members fm ON n.folderId = fm.folderId 
+     WHERE n.userId = ? 
+        OR (n.projectId IS NOT NULL AND (p.userId = ? OR pm.userId = ?))
+        OR (n.folderId IS NOT NULL AND (f.userId = ? OR fm.userId = ?))
      ORDER BY n.createdAt DESC`,
-    [userId, userId, userId],
+    [userId, userId, userId, userId, userId],
     (err, rows) => {
       if (err) return res.status(500).json({ error: err.message });
       res.json(rows);
@@ -24,144 +28,124 @@ router.get('/', (req, res) => {
   );
 });
 
-// POST ✅ уже работает
+// POST
 router.post('/', (req, res) => {
-  const { title, content, projectId, type } = req.body;
+  const { title, content, projectId, folderId, type } = req.body;
   const userId = req.user.userId;
   const noteType = type || 'note';
-  
-  // Если заметка создается в проекте, проверяем доступ
-  if (projectId) {
-    db.get('SELECT userId FROM projects WHERE id = ?', [projectId], (err, project) => {
-      if (err) return res.status(500).json({ error: err.message });
-      if (!project) return res.status(404).json({ error: 'Проект не найден' });
-      
-      // Проверяем, является ли пользователь владельцем или участником
-      if (project.userId !== userId) {
-        db.get('SELECT * FROM project_members WHERE projectId = ? AND userId = ?', [projectId, userId], (err, member) => {
-          if (err) return res.status(500).json({ error: err.message });
-          if (!member) return res.status(403).json({ error: 'Нет доступа к проекту' });
-          
-          // Создаем заметку
-          db.run(
-            'INSERT INTO notes (title, content, projectId, type, userId) VALUES (?, ?, ?, ?, ?)',
-            [title, content, projectId, noteType, userId],
-            function(err) {
-              if (err) return res.status(500).json({ error: err.message });
-              res.status(201).json({
-                id: this.lastID,
-                title,
-                content,
-                projectId: projectId,
-                type: noteType,
-                userId
-              });
-            }
-          );
-        });
-      } else {
-        // Владелец проекта - создаем заметку
-        db.run(
-          'INSERT INTO notes (title, content, projectId, type, userId) VALUES (?, ?, ?, ?, ?)',
-          [title, content, projectId, noteType, userId],
-          function(err) {
-            if (err) return res.status(500).json({ error: err.message });
-            res.status(201).json({
-              id: this.lastID,
-              title,
-              content,
-              projectId: projectId,
-              type: noteType,
-              userId
-            });
-          }
-        );
-      }
-    });
-  } else {
-    // Заметка без проекта - создаем как обычно
+
+  const insertNote = (pId, fId) => {
     db.run(
-      'INSERT INTO notes (title, content, projectId, type, userId) VALUES (?, ?, ?, ?, ?)',
-      [title, content, null, noteType, userId],
+      'INSERT INTO notes (title, content, projectId, folderId, type, userId) VALUES (?, ?, ?, ?, ?, ?)',
+      [title, content, pId ?? null, fId ?? null, noteType, userId],
       function(err) {
         if (err) return res.status(500).json({ error: err.message });
         res.status(201).json({
           id: this.lastID,
           title,
           content,
-          projectId: null,
+          projectId: pId ?? null,
+          folderId: fId ?? null,
           type: noteType,
           userId
         });
       }
     );
+  };
+
+  if (folderId) {
+    db.get('SELECT userId FROM folders WHERE id = ?', [folderId], (err, folderRow) => {
+      if (err) return res.status(500).json({ error: err.message });
+      if (!folderRow) return res.status(404).json({ error: 'Папка не найдена' });
+      if (folderRow.userId !== userId) {
+        db.get('SELECT * FROM folder_members WHERE folderId = ? AND userId = ?', [folderId, userId], (err, member) => {
+          if (err) return res.status(500).json({ error: err.message });
+          if (!member) return res.status(403).json({ error: 'Нет доступа к папке' });
+          insertNote(null, folderId);
+        });
+      } else {
+        insertNote(null, folderId);
+      }
+    });
+    return;
   }
+
+  if (projectId) {
+    db.get('SELECT userId FROM projects WHERE id = ?', [projectId], (err, project) => {
+      if (err) return res.status(500).json({ error: err.message });
+      if (!project) return res.status(404).json({ error: 'Проект не найден' });
+      if (project.userId !== userId) {
+        db.get('SELECT * FROM project_members WHERE projectId = ? AND userId = ?', [projectId, userId], (err, member) => {
+          if (err) return res.status(500).json({ error: err.message });
+          if (!member) return res.status(403).json({ error: 'Нет доступа к проекту' });
+          insertNote(projectId, null);
+        });
+      } else {
+        insertNote(projectId, null);
+      }
+    });
+    return;
+  }
+
+  insertNote(null, null);
 });
 
-// PUT ← ДОБАВИТЬ!
+// PUT
 router.put('/:id', (req, res) => {
   const { id } = req.params;
-  const { title, content, projectId, type } = req.body;
+  const { title, content, projectId, folderId, type } = req.body;
   const userId = req.user.userId;
-  
-  console.log('PUT:', id, title);  // деbag
-  
-  // Сначала проверяем, существует ли заметка и есть ли доступ
+  const projId = projectId !== undefined ? projectId : null;
+  const foldId = folderId !== undefined ? folderId : null;
+  const noteType = type || 'note';
+
+  const doUpdate = () => {
+    db.run(
+      'UPDATE notes SET title = ?, content = ?, projectId = ?, folderId = ?, type = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
+      [title, content, projId, foldId, noteType, id],
+      function(err) {
+        if (err) return res.status(500).json({ error: err.message });
+        if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
+        res.json({ success: true });
+      }
+    );
+  };
+
   db.get('SELECT * FROM notes WHERE id = ?', [id], (err, note) => {
     if (err) return res.status(500).json({ error: err.message });
     if (!note) return res.status(404).json({ error: 'Заметка не найдена' });
-    
-    // Если заметка принадлежит пользователю - обновляем
+
     if (note.userId === userId) {
-      db.run(
-        'UPDATE notes SET title = ?, content = ?, projectId = ?, type = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-        [title, content, projectId !== undefined ? projectId : null, type || 'note', id],
-        function(err) {
-          console.log('UPDATE changes:', this.changes);  // деbag
-          if (err) return res.status(500).json({ error: err.message });
-          if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
-          res.json({ success: true });
-        }
-      );
-    } else if (note.projectId) {
-      // Если заметка в проекте, проверяем, является ли пользователь участником
+      doUpdate();
+      return;
+    }
+    if (note.projectId) {
       db.get('SELECT userId FROM projects WHERE id = ?', [note.projectId], (err, project) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!project) return res.status(404).json({ error: 'Проект не найден' });
-        
-        if (project.userId === userId) {
-          // Владелец проекта может редактировать любые заметки
-          db.run(
-            'UPDATE notes SET title = ?, content = ?, projectId = ?, type = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-            [title, content, projectId !== undefined ? projectId : null, type || 'note', id],
-            function(err) {
-              if (err) return res.status(500).json({ error: err.message });
-              if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
-              res.json({ success: true });
-            }
-          );
-        } else {
-          // Проверяем, является ли пользователь участником проекта
-          db.get('SELECT * FROM project_members WHERE projectId = ? AND userId = ?', [note.projectId, userId], (err, member) => {
-            if (err) return res.status(500).json({ error: err.message });
-            if (!member) return res.status(403).json({ error: 'Нет доступа к заметке' });
-            
-            // Участник может редактировать заметки в проекте
-            db.run(
-              'UPDATE notes SET title = ?, content = ?, projectId = ?, type = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-              [title, content, projectId !== undefined ? projectId : null, type || 'note', id],
-              function(err) {
-                if (err) return res.status(500).json({ error: err.message });
-                if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
-                res.json({ success: true });
-              }
-            );
-          });
-        }
+        if (project.userId === userId) { doUpdate(); return; }
+        db.get('SELECT * FROM project_members WHERE projectId = ? AND userId = ?', [note.projectId, userId], (err, member) => {
+          if (err) return res.status(500).json({ error: err.message });
+          if (!member) return res.status(403).json({ error: 'Нет доступа к заметке' });
+          doUpdate();
+        });
       });
-    } else {
-      return res.status(403).json({ error: 'Нет доступа к заметке' });
+      return;
     }
+    if (note.folderId) {
+      db.get('SELECT userId FROM folders WHERE id = ?', [note.folderId], (err, folderRow) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!folderRow) return res.status(404).json({ error: 'Папка не найдена' });
+        if (folderRow.userId === userId) { doUpdate(); return; }
+        db.get('SELECT * FROM folder_members WHERE folderId = ? AND userId = ?', [note.folderId, userId], (err, member) => {
+          if (err) return res.status(500).json({ error: err.message });
+          if (!member) return res.status(403).json({ error: 'Нет доступа к заметке' });
+          doUpdate();
+        });
+      });
+      return;
+    }
+    return res.status(403).json({ error: 'Нет доступа к заметке' });
   });
 });
 
@@ -169,8 +153,6 @@ router.put('/:id', (req, res) => {
 router.delete('/:id', (req, res) => {
   const { id } = req.params;
   const userId = req.user.userId;
-  
-  console.log('DELETE:', id);  // деbag
   
   // Проверяем доступ к заметке
   db.get('SELECT * FROM notes WHERE id = ?', [id], (err, note) => {
@@ -180,19 +162,15 @@ router.delete('/:id', (req, res) => {
     // Если заметка принадлежит пользователю - удаляем
     if (note.userId === userId) {
       db.run('DELETE FROM notes WHERE id = ?', [id], function(err) {
-        console.log('DELETE changes:', this.changes);  // деbag
         if (err) return res.status(500).json({ error: err.message });
         if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
         res.json({ success: true, deletedId: parseInt(id) });
       });
     } else if (note.projectId) {
-      // Если заметка в проекте, проверяем, является ли пользователь владельцем проекта
       db.get('SELECT userId FROM projects WHERE id = ?', [note.projectId], (err, project) => {
         if (err) return res.status(500).json({ error: err.message });
         if (!project) return res.status(404).json({ error: 'Проект не найден' });
-        
         if (project.userId === userId) {
-          // Владелец проекта может удалять любые заметки
           db.run('DELETE FROM notes WHERE id = ?', [id], function(err) {
             if (err) return res.status(500).json({ error: err.message });
             if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
@@ -200,6 +178,20 @@ router.delete('/:id', (req, res) => {
           });
         } else {
           return res.status(403).json({ error: 'Только владелец проекта может удалять заметки других участников' });
+        }
+      });
+    } else if (note.folderId) {
+      db.get('SELECT userId FROM folders WHERE id = ?', [note.folderId], (err, folderRow) => {
+        if (err) return res.status(500).json({ error: err.message });
+        if (!folderRow) return res.status(404).json({ error: 'Папка не найдена' });
+        if (folderRow.userId === userId) {
+          db.run('DELETE FROM notes WHERE id = ?', [id], function(err) {
+            if (err) return res.status(500).json({ error: err.message });
+            if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
+            res.json({ success: true, deletedId: parseInt(id) });
+          });
+        } else {
+          return res.status(403).json({ error: 'Только владелец папки может удалять заметки других участников' });
         }
       });
     } else {
