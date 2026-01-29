@@ -95,6 +95,13 @@ db.serialize(() => {
   db.run(`
     CREATE INDEX IF NOT EXISTS idx_project_members_userId ON project_members(userId)
   `);
+
+  // Виджет-доска: настройки по пользователю (JSON массива слотов)
+  db.run(`
+    ALTER TABLE users ADD COLUMN widget_board TEXT
+  `, (err) => {
+    // Игнорируем, если колонка уже есть
+  });
 });
 
 module.exports = db;
