@@ -52,17 +52,12 @@ const authRoutes = require('./src/routes/auth');
 const notesRoutes = require('./src/routes/notes');
 const projectsRoutes = require('./src/routes/projects');
 const projectMembersRoutes = require('./src/routes/projectMembers');
-const foldersRoutes = require('./src/routes/folders');
-const folderMembersRoutes = require('./src/routes/folderMembers');
-const usersRoutes = require('./src/routes/users');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/notes', notesRoutes);
-app.use('/api/users', usersRoutes);
+// Регистрируем маршруты участников ПЕРЕД маршрутами проектов, чтобы они обрабатывались первыми
 app.use('/api/projects', projectMembersRoutes);
 app.use('/api/projects', projectsRoutes);
-app.use('/api/folders', folderMembersRoutes);
-app.use('/api/folders', foldersRoutes);
 
 const PORT = process.env.PORT || 5002;
 app.listen(PORT, () => console.log(`Server on port ${PORT}`));

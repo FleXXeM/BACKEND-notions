@@ -3,8 +3,28 @@ const db = require('../../db');
 const router = express.Router();
 const crypto = require('crypto');
 const jwt = require('jsonwebtoken');
+const authenticateToken = require('../middleware/auth');
 
 const JWT_SECRET = process.env.JWT_SECRET || 'your-secret-key-change-in-production';
+
+function userRowToObject(row) {
+  if (!row) return null;
+  let toolsEnabled = { calendar: true, activityFeed: true };
+  if (row.toolsEnabled) {
+    try {
+      toolsEnabled = JSON.parse(row.toolsEnabled);
+    } catch (_) {}
+  }
+  return {
+    id: row.id,
+    name: row.name,
+    email: row.email,
+    theme: row.theme ?? 'dark',
+    backgroundImage: row.backgroundImage ?? '',
+    accentColor: row.accentColor ?? 'teal',
+    toolsEnabled
+  };
+}
 
 // Хеширование пароля
 const hashPassword = (password) => {
@@ -53,11 +73,15 @@ router.post('/register', (req, res) => {
 
         res.status(201).json({
           token,
-          user: {
+          user: userRowToObject({
             id: this.lastID,
             name,
-            email
-          }
+            email,
+            theme: 'dark',
+            backgroundImage: '',
+            accentColor: 'teal',
+            toolsEnabled: '{"calendar":true,"activityFeed":true}'
+          })
         });
       }
     );
@@ -112,7 +136,7 @@ router.get('/verify', (req, res) => {
   try {
     const decoded = jwt.verify(token, JWT_SECRET);
     
-    db.get('SELECT id, name, email FROM users WHERE id = ?', [decoded.userId], (err, row) => {
+    db.get('SELECT * FROM users WHERE id = ?', [decoded.userId], (err, row) => {
       if (err) {
         return res.status(500).json({ error: err.message });
       }
@@ -122,16 +146,63 @@ router.get('/verify', (req, res) => {
       }
 
       res.json({
-        user: {
-          id: row.id,
-          name: row.name,
-          email: row.email
-        }
+        user: userRowToObject(row)
       });
     });
   } catch (error) {
     return res.status(401).json({ error: 'Недействительный токен' });
   }
+});
+
+// Обновление настроек пользователя (тема, фон, акцент, инструменты)
+router.patch('/profile', authenticateToken, (req, res) => {
+  const userId = req.user.userId;
+  const { theme, backgroundImage, accentColor, toolsEnabled } = req.body;
+
+  const updates = [];
+  const values = [];
+
+  if (theme !== undefined) {
+    updates.push('theme = ?');
+    values.push(String(theme));
+  }
+  if (backgroundImage !== undefined) {
+    updates.push('backgroundImage = ?');
+    values.push(String(backgroundImage).trim());
+  }
+  if (accentColor !== undefined) {
+    updates.push('accentColor = ?');
+    values.push(String(accentColor));
+  }
+  if (toolsEnabled !== undefined && typeof toolsEnabled === 'object') {
+    updates.push('toolsEnabled = ?');
+    values.push(JSON.stringify({
+      calendar: toolsEnabled.calendar !== false,
+      activityFeed: toolsEnabled.activityFeed !== false
+    }));
+  }
+
+  if (updates.length === 0) {
+    return res.status(400).json({ error: 'Нет полей для обновления' });
+  }
+
+  values.push(userId);
+  const sql = `UPDATE users SET ${updates.join(', ')} WHERE id = ?`;
+
+  db.run(sql, values, function(err) {
+    if (err) {
+      return res.status(500).json({ error: err.message });
+    }
+    if (this.changes === 0) {
+      return res.status(404).json({ error: 'Пользователь не найден' });
+    }
+    db.get('SELECT * FROM users WHERE id = ?', [userId], (err, row) => {
+      if (err) {
+        return res.status(500).json({ error: err.message });
+      }
+      res.json({ user: userRowToObject(row) });
+    });
+  });
 });
 
 module.exports = router;
