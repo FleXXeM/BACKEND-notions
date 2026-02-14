@@ -58,7 +58,9 @@ db.serialize(() => {
 
   // Добавляем колонку folderId в notes, если её нет
   db.run(`ALTER TABLE notes ADD COLUMN folderId INTEGER`, (err) => {});
-  
+  // Обложка заметки: цвет (#hex) или data URL картинки
+  db.run(`ALTER TABLE notes ADD COLUMN cover TEXT`, (err) => {});
+
   // Добавляем колонку userId в projects, если её нет
   db.run(`
     ALTER TABLE projects ADD COLUMN userId INTEGER

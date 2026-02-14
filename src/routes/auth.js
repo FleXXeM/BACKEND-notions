@@ -116,11 +116,7 @@ router.post('/login', (req, res) => {
 
     res.json({
       token,
-      user: {
-        id: row.id,
-        name: row.name,
-        email: row.email
-      }
+      user: userRowToObject(row)
     });
   });
 });
@@ -152,6 +148,20 @@ router.get('/verify', (req, res) => {
   } catch (error) {
     return res.status(401).json({ error: 'Недействительный токен' });
   }
+});
+
+// Получить профиль/настройки пользователя из БД (тема, фон, акцент, инструменты)
+router.get('/profile', authenticateToken, (req, res) => {
+  const userId = req.user.userId;
+  db.get('SELECT * FROM users WHERE id = ?', [userId], (err, row) => {
+    if (err) {
+      return res.status(500).json({ error: err.message });
+    }
+    if (!row) {
+      return res.status(404).json({ error: 'Пользователь не найден' });
+    }
+    res.json({ user: userRowToObject(row) });
+  });
 });
 
 // Обновление настроек пользователя (тема, фон, акцент, инструменты)

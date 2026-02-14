@@ -30,14 +30,15 @@ router.get('/', (req, res) => {
 
 // POST
 router.post('/', (req, res) => {
-  const { title, content, projectId, folderId, type } = req.body;
+  const { title, content, projectId, folderId, type, cover } = req.body;
   const userId = req.user.userId;
   const noteType = type || 'note';
+  const noteCover = cover != null ? String(cover).trim() || null : null;
 
   const insertNote = (pId, fId, cb) => {
     db.run(
-      'INSERT INTO notes (title, content, projectId, folderId, type, userId) VALUES (?, ?, ?, ?, ?, ?)',
-      [title, content, pId || null, fId || null, noteType, userId],
+      'INSERT INTO notes (title, content, projectId, folderId, type, userId, cover) VALUES (?, ?, ?, ?, ?, ?, ?)',
+      [title, content, pId || null, fId || null, noteType, userId, noteCover],
       function (err) {
         if (err) return res.status(500).json({ error: err.message });
         res.status(201).json({
@@ -47,7 +48,8 @@ router.post('/', (req, res) => {
           projectId: pId || null,
           folderId: fId || null,
           type: noteType,
-          userId
+          userId,
+          cover: noteCover
         });
         if (cb) cb();
       }
@@ -90,13 +92,21 @@ router.post('/', (req, res) => {
 // PUT
 router.put('/:id', (req, res) => {
   const { id } = req.params;
-  const { title, content, projectId, folderId, type } = req.body;
+  const { title, content, projectId, folderId, type, cover } = req.body;
   const userId = req.user.userId;
+  const noteCover = cover !== undefined ? (cover ? String(cover).trim() : null) : undefined;
 
   const doUpdate = () => {
+    const updates = ['title = ?', 'content = ?', 'projectId = ?', 'folderId = ?', 'type = ?', 'updatedAt = CURRENT_TIMESTAMP'];
+    const values = [title, content, projectId !== undefined ? projectId : null, folderId !== undefined ? folderId : null, type || 'note'];
+    if (noteCover !== undefined) {
+      updates.push('cover = ?');
+      values.push(noteCover);
+    }
+    values.push(id);
     db.run(
-      'UPDATE notes SET title = ?, content = ?, projectId = ?, folderId = ?, type = ?, updatedAt = CURRENT_TIMESTAMP WHERE id = ?',
-      [title, content, projectId !== undefined ? projectId : null, folderId !== undefined ? folderId : null, type || 'note', id],
+      `UPDATE notes SET ${updates.join(', ')} WHERE id = ?`,
+      values,
       function (err) {
         if (err) return res.status(500).json({ error: err.message });
         if (this.changes === 0) return res.status(404).json({ error: 'Заметка не найдена' });
